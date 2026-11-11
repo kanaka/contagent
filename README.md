@@ -107,9 +107,7 @@ Feature mounts are defined in each feature's `volumes` list. Build embeds a defa
 Build implementation notes:
 
 - Build composition is driven by `build-contagent.yaml` and assembled from
-  `Dockerfile-parts/` into `.Dockerfile.generated` on each build (`base`, `motd`, and `runtime` are always included).
-- The `motd` feature prints tool versions on interactive login. Hush it with
-  `--no-motd` or `enabled: false` in `.contagent.yaml`.
+  `Dockerfile-parts/` into `.Dockerfile.generated` on each build (`base` and `runtime` are always included).
 - Manifest parsing uses local `yq` when available, otherwise `mikefarah/yq` via Docker.
 - The generated image contains the default runtime config for the selected features.
 
@@ -130,6 +128,8 @@ embedded defaults → .contagent.yaml (if present) → CLI flags
 - `--show-config` — print the fully merged effective config and exit
 - `--update-config` — apply feature flags to the config file and write it back; requires at least one flag
 - `--<feature>` / `--no-<feature>` — enable or disable a feature for this run
+- `--quiet` — print only warnings and errors, and skip the tool-version banner on interactive login; overrides `CONTAGENT_QUIET`
+- `--verbose` — list every mount and the hostbridge startup details; overrides `CONTAGENT_VERBOSE`. By default, startup lists only mounts that reach beyond the image defaults: those of features that are off in the build config but enabled here, and volumes that `.contagent.yaml` adds to a feature
 - `--extra-groups <gid[,gid]>` — supplementary group GIDs; overrides `CONTAGENT_EXTRA_GROUP_GIDS`
 - `--docker-args <args>` — extra `docker run` arguments (shell-quoted string); overrides `CONTAGENT_DOCKER_ARGS`. Both are appended after config `docker_args`
 
@@ -140,6 +140,8 @@ Environment variables:
 - `CONTAGENT_ROOT` — project root (default: current directory)
 - `CONTAGENT_DOCKER_ARGS` — extra `docker run` arguments (shell-quoted string)
 - `CONTAGENT_EXTRA_GROUP_GIDS` — comma-separated supplementary GIDs applied at container startup
+- `CONTAGENT_QUIET` — set (to anything but `0` or `false`) to behave as if `--quiet` were given
+- `CONTAGENT_VERBOSE` — likewise for `--verbose`; wins over `CONTAGENT_QUIET`
 
 Injected into the container (reserved; can't be set via `environment`):
 
