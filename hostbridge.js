@@ -12,7 +12,7 @@
  * Prompted commands show a native Glimpse dialog on the host.
  * Decisions persist back to .hostbridge.yaml (session or always scope).
  *
- * Library: require('./hostbridge.js').start({ configFile, logFile, ... })
+ * Library: require('./hostbridge.js').start({ configFile, logFile, quiet, ... })
  * Standalone: ./hostbridge.js [--config-file PATH] [--log-file PATH] ...
  *
  * Dependencies: ws, yaml, glimpseui (optional). Node 18+.
@@ -147,12 +147,13 @@ function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 
 // ---------- logging ----------
 
-function createLogger(logFile) {
+/** Log to logFile and stderr; once sealed, stderr only without a logFile. `quiet` skips stderr until then. */
+function createLogger(logFile, quiet) {
   const stream = logFile ? fs.createWriteStream(logFile, { flags: 'w' }) : null;
   let startup = true;
   const log = (msg) => {
     if (stream) stream.write(msg + '\n');
-    if (startup || !stream) process.stderr.write(msg + '\n');
+    if ((startup && !quiet) || !stream) process.stderr.write(msg + '\n');
   };
   const dbg = (...a) => { if (DEBUG) log('[hostbridge:dbg] ' + a.join(' ')); };
   return { log, dbg,
@@ -237,7 +238,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter')S();if(e.key==='Escap
 function start(opts = {}) {
   const portFile   = opts.portFile   || process.env.HOSTBRIDGE_PORT_FILE   || DEFAULTS.portFile;
   const configFile  = opts.configFile || process.env.HOSTBRIDGE_CONFIG_FILE || DEFAULTS.configFile;
-  const { log, dbg, seal, close: closeLog } = createLogger(opts.logFile || null);
+  const { log, dbg, seal, close: closeLog } = createLogger(opts.logFile || null, opts.quiet);
 
   // Resolve commands
   const COMMANDS = {};

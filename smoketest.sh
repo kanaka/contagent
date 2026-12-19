@@ -98,6 +98,26 @@ run_in_launcher() {
 }
 
 
+test_verbosity_semantics() {
+  local tmp rc=0 err
+  tmp=$(mktemp -d)
+  # Fresh HOME per launch; see test_default_off_toggle_semantics.
+  vrun() { local h=$1; shift; HOME="$tmp/$h" CONTAGENT_VERBOSE= CONTAGENT_QUIET= run_launcher_image "$img_cli" "$@" 2>&1 >/dev/null; }
+
+  err=$(vrun a bash -c 'test "$CONTAGENT_MOTD" = true') \
+    && ! grep -q '^\[volumes\]' <<<"$err" \
+    && err=$(vrun b --offfeat true) \
+    && grep -q '^\[volumes\] .*/\.smoke-off \[offfeat\]$' <<<"$err" \
+    && [ "$(grep -c '^\[volumes\]' <<<"$err")" = 1 ] \
+    && err=$(vrun c --offfeat --quiet bash -c 'test -z "${CONTAGENT_MOTD:-}"') \
+    && ! grep -q '^\[volumes\]' <<<"$err" \
+    && err=$(vrun d --verbose true) \
+    && [ "$(grep -c '^\[volumes\]' <<<"$err")" -gt 1 ] || rc=1
+
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 run_in_launcher_with_docker_socket() {
   CONTAGENT_IMAGE="$CONTAGENT_IMAGE" "$launcher" \
     --config "$(config_for_image "$CONTAGENT_IMAGE")" --docker bash -lc "set -e; $1"
@@ -421,6 +441,7 @@ run_step "docker daemon reachable" run_in_launcher_with_docker_socket 'docker ps
 
 run_step "dynamic show-config output" test_show_config_dynamic
 run_step "unknown option error" test_unknown_option
+run_step "--quiet / default / --verbose startup output" test_verbosity_semantics
 run_step "source mount create-if-missing behavior" test_source_create_semantics
 run_step "default off toggle behavior" test_default_off_toggle_semantics
 run_step "overlapping feature volumes coalesce" test_overlapping_volume_feature_semantics
