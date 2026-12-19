@@ -90,6 +90,7 @@ Build-time options:
   - `--clojure` (alias: `--clj`) + `CLOJURE_VERSION`
   - `--clojurescript` (alias: `--cljs`) + `CLOJURESCRIPT_VERSION`
   - `--rust` + `RUST_VERSION`
+  - `--herdr` + `HERDR_VERSION`
   - `--claude` (aliases: `--claude-code`, `--cc`, `--claudecode`) + `CLAUDE_CODE_VERSION`
   - `--opencode` + `OPENCODE_VERSION`
   - `--pi` (alias: `--pi-agent`) + `PI_VERSION`
@@ -297,6 +298,31 @@ CONTAGENT_EXTRA_GROUP_GIDS=970 ./contagent
 ./contagent --extra-groups 970,971
 ```
 
+## Herdr
+
+When contagent is launched from a [herdr](https://herdr.dev) pane with
+`--herdr` (or `enabled: true` for the herdr feature in `.contagent.yaml`), the
+agent inside the container can drive herdr through a proxy socket. The image
+must include the feature; outside herdr the flag has no effect.
+
+```bash
+./build-contagent --herdr
+./contagent --herdr pi    # from a herdr pane
+```
+
+The proxy passes requests through to herdr, with these exceptions:
+
+- New panes (splits, tabs, workspaces, layouts) open a shell in the same
+  container rather than on the host.
+- Worktree commands are refused, since worktrees would be created on the host
+  outside the container's mounts. The error tells the agent to ask the user.
+
+Herdr detects agents from the pane's foreground process, which is the host-side
+`docker start`. Contagent sets `HERDR_AGENT` to the command's first word, so
+start the agent directly (`./contagent --herdr pi`) for herdr's sidebar status to work.
+
+Set `HERDR_PROXY_DEBUG=1` to log proxy activity.
+
 ## Working with local models
 
 If you're running models locally with a tool like `ollama`, you will need to
@@ -333,6 +359,7 @@ Mounted only when enabled:
 - Docker socket (`--docker`) when the `docker` feature is present.
 - `~/.config/gh` (`--gh`) when the `gh` feature is present.
 - `~/.aws` (`--aws`) when the `aws` feature is present.
+- `~/.config/herdr` and a herdr API proxy socket (`--herdr`), when launched from a herdr pane.
 
 Not mounted by default:
 
@@ -345,6 +372,8 @@ Important implications:
 - `~/.config/gh` may contain high-privilege GitHub credentials/tokens.
 - `~/.aws` may contain high-privilege AWS credentials, profiles, and SSO cache data.
 - SSH agent forwarding allows use of loaded keys via the socket.
+- The herdr proxy only redirects new panes; other requests, such as sending
+  text to an existing host pane, reach the host unchanged.
 - Run contagent only for projects and sessions where this trust model fits.
 
 ## Validation

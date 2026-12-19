@@ -206,8 +206,9 @@ function main() {
 
   // Docker args
   const root = p.root;
-  const args = ["run", "--rm", "--workdir", cwd];
-  if (process.stdin.isTTY && process.stdout.isTTY) args.push("--interactive", "--tty");
+  const isTTY = process.stdin.isTTY && process.stdout.isTTY;
+  const createArgs = ["--rm", "--workdir", cwd];
+  if (isTTY) createArgs.push("--interactive", "--tty");
 
   const identity = {
     CONTAGENT_USERNAME: process.env.USER || id("-un"),
@@ -235,8 +236,8 @@ function main() {
       warn(`feature ${f.name}: ${k} is passed literally; use \${CONTAGENT_ROOT}/... for a root-relative path`);
     envs.push([k, expandValue(v, expandVars)]);
   }
-  for (const f of features) if (f.enabled) for (const p of f.ports || []) args.push("--publish", String(p));
-  for (const [k, v] of envs) args.push("--env", `${k}=${v}`);
+  for (const f of features) if (f.enabled) for (const p of f.ports || []) createArgs.push("--publish", String(p));
+  for (const [k, v] of envs) createArgs.push("--env", `${k}=${v}`);
 
   // A volume reaches beyond the image defaults if its feature is off there or doesn't list it.
   const defaults = new Map(embedded.features.map(f => [f.name, f]));
@@ -252,40 +253,70 @@ function main() {
   const ssh = sshOn ? process.env.SSH_AUTH_SOCK || "" : "";
   if (ssh && isSocket(ssh)) {
     mounts.push({ src: ssh, tgt: ssh });
-    args.push("--env", `SSH_AUTH_SOCK=${ssh}`);
+    createArgs.push("--env", `SSH_AUTH_SOCK=${ssh}`);
   } else if (sshOn) warn("SSH agent not available; SSH auth forwarding disabled");
 
   for (const { src, tgt, ro, features: owners, widened } of mounts) {
-    args.push("--volume", `${src}:${tgt}${ro ? ":ro" : ""}`);
+    createArgs.push("--volume", `${src}:${tgt}${ro ? ":ro" : ""}`);
     if (p.verbosity > 1 || (p.verbosity && widened))
       console.error(`[volumes] ${src}${src === tgt ? "" : ` -> ${tgt}`}${ro ? " (ro)" : ""}${owners ? ` [${owners.join(", ")}]` : ""}`);
   }
 
   const groups = extraGroupSpecs([p.extraGroups, ...gids].filter(Boolean).join(","));
-  if (groups) args.push("--env", `CONTAGENT_EXTRA_GROUP_SPECS=${groups}`);
+  if (groups) createArgs.push("--env", `CONTAGENT_EXTRA_GROUP_SPECS=${groups}`);
   // Config docker_args first, so CLI/env args can add to or override them.
-  for (const f of features) if (f.enabled) for (const a of f.docker_args || []) args.push(expandValue(String(a), expandVars));
-  if (p.dockerArgs) args.push(...shellSplit(p.dockerArgs));
+  for (const f of features) if (f.enabled) for (const a of f.docker_args || []) createArgs.push(expandValue(String(a), expandVars));
+  if (p.dockerArgs) createArgs.push(...shellSplit(p.dockerArgs));
 
-  const hb = features.find(f => f.name === "hostbridge")?.enabled;
-  if (hb) {
-    const logFile = path.join(root, ".hostbridge-log");
-    require("./hostbridge.js").start({ logFile, quiet: p.verbosity < 2 }).then(({ port, shutdown }) => {
+  async function launch() {
+    let shutdown = null;
+
+    const hb = features.find(f => f.name === "hostbridge")?.enabled;
+    if (hb) {
+      const logFile = path.join(root, ".hostbridge-log");
+      const { port, shutdown: hbShutdown } = await require("./hostbridge.js").start({ logFile, quiet: p.verbosity < 2 });
       if (p.verbosity === 1 && !defaults.get("hostbridge").enabled) console.error(`[hostbridge] listening on port ${port}, logging to ${logFile}`);
-      args.push("--env", `HOSTBRIDGE_PORT=${port}`);
-      run(args, image, p.command, shutdown);
-    }).catch(e => die(e.message));
-  } else run(args, image, p.command);
-}
+      createArgs.push("--env", `HOSTBRIDGE_PORT=${port}`);
+      shutdown = hbShutdown;
+    }
 
-function run(args, image, command, shutdown) {
-  const docker = cp.spawn("docker", [...args, image, ...command], { stdio: "inherit" });
-  docker.on("close", code => {
-    const exit = () => process.exit(typeof code === "number" ? code : 1);
-    shutdown ? shutdown().then(exit) : exit();
-  });
-  docker.on("error", e => die(e.message));
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => docker.kill(s));
+    let herdrProxy = null;
+    const herdr = features.find(f => f.name === "herdr")?.enabled;
+    if (herdr && process.env.HERDR_ENV === "1" && isSocket(process.env.HERDR_SOCKET_PATH || "")) {
+      herdrProxy = await require("./herdr-proxy.js").start({
+        upstreamSocket: process.env.HERDR_SOCKET_PATH,
+      });
+      createArgs.push("--volume", `${herdrProxy.socketPath}:${herdrProxy.socketPath}`, "--env", `HERDR_SOCKET_PATH=${herdrProxy.socketPath}`);
+      for (const v of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID"]) {
+        if (process.env[v]) createArgs.push("--env", `${v}=${process.env[v]}`);
+      }
+      const prev = shutdown;
+      shutdown = prev ? async () => { await prev(); await herdrProxy.shutdown(); } : herdrProxy.shutdown;
+    }
+
+    const containerId = cp.execFileSync("docker", ["create", ...createArgs, image, ...p.command], { encoding: "utf8" }).trim();
+    if (herdrProxy) herdrProxy.setContainerId(containerId);
+
+    const startArgs = ["start", "-a"];
+    if (isTTY) startArgs.push("-i");
+    startArgs.push(containerId);
+
+    // Herdr detects agents by inspecting the pane's own foreground process; it can't see
+    // across the container boundary. HERDR_AGENT on this host-side `docker start` process
+    // (the pane's actual foreground process) hints which screen manifest to use instead.
+    // See https://herdr.dev/docs/agents/#vms-and-sandbox-wrappers.
+    const dockerEnv = herdr && p.command[0] ? { ...process.env, HERDR_AGENT: p.command[0] } : process.env;
+
+    const docker = cp.spawn("docker", startArgs, { stdio: "inherit", env: dockerEnv });
+    docker.on("close", code => {
+      const exit = () => process.exit(typeof code === "number" ? code : 1);
+      shutdown ? shutdown().then(exit) : exit();
+    });
+    docker.on("error", e => die(e.message));
+    for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => docker.kill(s));
+  }
+
+  launch().catch(e => die(e.message));
 }
 
 main();
