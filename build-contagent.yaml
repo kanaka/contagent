@@ -228,6 +228,19 @@ features:
       default: latest
       resolve: curl -fsSL "https://registry.npmjs.org/@github/copilot/latest" | jq -r .version
 
+  # Forwards the host Rex server socket; grants control of every Rex session.
+  - name: rex
+    aliases: [all, all-tools]
+    path: Dockerfile-parts/rex
+    default: false
+    environment:
+      # A server started in the container would silently stand in for the host's.
+      REX_AUTOSTART: "false"
+    version:
+      env: REX_VERSION
+      default: latest
+      resolve: curl -fsSL "https://blob.superlogical.com/api/releases/rex/stable" | jq -r .version
+
   - name: hostbridge
     aliases: [all, all-tools]
     path: Dockerfile-parts/hostbridge

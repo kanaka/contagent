@@ -90,6 +90,7 @@ Build-time options:
   - `--clojure` (alias: `--clj`) + `CLOJURE_VERSION`
   - `--clojurescript` (alias: `--cljs`) + `CLOJURESCRIPT_VERSION`
   - `--rust` + `RUST_VERSION`
+  - `--rex` + `REX_VERSION` (installs the stable channel's latest; the build fails if it doesn't match)
   - `--claude` (aliases: `--claude-code`, `--cc`, `--claudecode`) + `CLAUDE_CODE_VERSION`
   - `--opencode` + `OPENCODE_VERSION`
   - `--pi` (alias: `--pi-agent`) + `PI_VERSION`
@@ -331,6 +332,11 @@ Mounted only when enabled:
 - Docker socket (`--docker`) when the `docker` feature is present.
 - `~/.config/gh` (`--gh`) when the `gh` feature is present.
 - `~/.aws` (`--aws`) when the `aws` feature is present.
+- Rex server socket (`--rex`) when the `rex` feature is present and the host
+  `rex whoami` reports a local socket. `REX_BLOCK`, `REX_SESSION`, and
+  `REX_CLIENT` are passed through, so `rex` in the container targets the
+  pane that launched it. Rex authorizes by peer uid, so this fails under
+  rootless Docker or user-namespace remapping.
 
 Not mounted by default:
 
@@ -343,6 +349,8 @@ Important implications:
 - `~/.config/gh` may contain high-privilege GitHub credentials/tokens.
 - `~/.aws` may contain high-privilege AWS credentials, profiles, and SSO cache data.
 - SSH agent forwarding allows use of loaded keys via the socket.
+- The Rex socket lets the container run commands in any of your Rex sessions
+  on the host, which escapes the container entirely.
 - Run contagent only for projects and sessions where this trust model fits.
 
 ## Validation
