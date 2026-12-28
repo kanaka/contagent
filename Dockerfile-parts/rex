@@ -1,0 +1,6 @@
+ARG REX_VERSION
+
+# install.sh takes no version, only a channel; the check catches a stale pin.
+RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --channel stable \
+    && rm -rf /var/lib/apt/lists/* \
+    && rex version | grep -qx "rex ${REX_VERSION}"

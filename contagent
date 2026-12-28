@@ -240,6 +240,21 @@ function main() {
     mounts.push({ src: ssh, tgt: ssh });
     args.push("--env", `SSH_AUTH_SOCK=${ssh}`);
   } else if (sshOn) warn("SSH agent not available; SSH auth forwarding disabled");
+  // Rex authorizes by peer uid, which the mapped user shares, so the socket is all it needs.
+  if (features.find(f => f.name === "rex")?.enabled) {
+    let ep = "";
+    try {
+      ep = JSON.parse(cp.execFileSync("rex", ["whoami", "--json", "--autostart=false"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 })).endpoint;
+    } catch {}
+    const sock = ep?.startsWith("unix://") ? ep.slice("unix://".length) : "";
+    if (isSocket(sock)) {
+      mounts.push({ src: sock, tgt: sock });
+      args.push("--env", `REX_SERVER=${sock}`);
+      for (const k of ["REX_SESSION", "REX_BLOCK", "REX_CLIENT"])
+        if (process.env[k]) args.push("--env", `${k}=${process.env[k]}`);
+    } else warn("Rex server not available on a local socket; Rex forwarding disabled");
+  }
 
   for (const { src, tgt, ro } of mounts) {
     args.push("--volume", `${src}:${tgt}${ro ? ":ro" : ""}`);
